@@ -99,7 +99,7 @@ def handle_text_message(
     if text == "/ping":
         return "pong"
     if text == "/help":
-        return "可用命令：\n/search {keyword} - 搜索题目答案\n发送题目分享链接上传题目\n发送题目图片也可以搜索答案"
+        return "可用命令：\n/search 题目 - 搜索题目答案\n发送题目分享链接 - 上传题目\n发送题目图片 - 也可以搜索答案\n在别人的消息里@我，然后输入“锐评一下”，可以让我评价别人的消息。"
     if text == "/search" or text.startswith("/search "):
         keyword = text[len("/search") :].strip()
         if not keyword:
