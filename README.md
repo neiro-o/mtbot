@@ -1,0 +1,11 @@
+# diaoxin_bot
+
+基于 NcatBot 的 QQ 群题库机器人。支持 `/search {keyword}`、小美分享链接上传、图片 OCR + 视觉解析搜题，并使用引用回复关联原消息。
+
+## 配置
+
+1. 编辑 `plugins/snowcandy_plugin/config.yaml`，将允许使用机器人的 QQ 群号加入 `group_whitelist`。空列表会拒绝所有群消息。
+2. 将 `.env.example` 复制为项目根目录的 `.env`，配置 `DIAOXINXIN_USERNAME`、`DIAOXINXIN_PASSWORD` 和图片解析所需的 `OPENROUTER_API_KEY`。插件启动时会明确加载该文件。
+3. 使用项目虚拟环境启动 NcatBot。
+
+机器人会回复 QQ 好友私聊；群临时会话等非好友私聊不会回复。不在白名单内的群消息也会直接忽略。

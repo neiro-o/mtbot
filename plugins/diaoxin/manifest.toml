@@ -1,0 +1,14 @@
+name = "diaoxin"
+version = "0.1.0"
+main = "plugin.py"
+author = "maomao"
+description = "掉心题库 QQ 机器人：搜题、上传题目与图片识别"
+entry_class = "SnowcandyPlugin"
+pip_dependencies = [
+    "httpx>=0.24.0",
+    "python-dotenv>=1.0.1",
+    "Pillow>=10.0.0",
+    "rapidocr_onnxruntime>=1.2.0,<1.3.0",
+]
+
+[dependencies]
