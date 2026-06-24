@@ -47,8 +47,11 @@ def search_answers(keyword: str) -> list[dict]:
     return _request("GET", "/problem/search", params={"keyword": keyword, "limit": SEARCH_LIMIT})["data"]["results"]
 
 
-def search_answers_from_image(keyword: str, date: str) -> list[dict]:
-    return _request("GET", "/bot/search", params={"keyword": keyword, "date": date})["data"]["results"]
+def search_answers_from_image(keyword: str, date: str | None = None) -> list[dict]:
+    params: dict = {"keyword": keyword}
+    if date:
+        params["date"] = date
+    return _request("GET", "/bot/search", params=params)["data"]["results"]
 
 
 def upload_problem(user_id: str, task_id: str) -> dict:
