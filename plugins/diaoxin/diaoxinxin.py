@@ -2,6 +2,7 @@
 
 import logging
 import os
+import time
 from typing import Optional
 
 import httpx
@@ -30,11 +31,18 @@ def _login() -> str:
 
 def _request(method: str, path: str, **kwargs) -> dict:
     global _token
+    timeout = kwargs.pop("timeout", 10)
     if _token is None:
         _login()
     for attempt in range(MAX_RETRIES):
         headers = {"Authorization": f"Bearer {_token}"}
-        response = httpx.request(method, f"{BASE_URL}{path}", headers=headers, timeout=10, **kwargs)
+        response = httpx.request(
+            method,
+            f"{BASE_URL}{path}",
+            headers=headers,
+            timeout=timeout,
+            **kwargs,
+        )
         if response.status_code in (401, 403) and attempt + 1 < MAX_RETRIES:
             _login()
             continue
@@ -58,3 +66,62 @@ def upload_problem(user_id: str, task_id: str) -> dict:
     body = _request("POST", "/problem/upload", json={"userId": user_id, "taskId": task_id})
     return {"code": body["code"], "message": body["message"]}
 
+
+def _data(body: dict) -> dict:
+    if body.get("code") != 0:
+        raise RuntimeError(str(body.get("message") or "diaoxinxin 接口请求失败"))
+    data = body.get("data")
+    if not isinstance(data, dict):
+        raise RuntimeError("diaoxinxin 接口返回的数据格式错误")
+    return data
+
+
+def search_users(keyword: str, limit: int = 10) -> list[dict]:
+    data = _data(
+        _request(
+            "GET",
+            "/user_detail/search_users",
+            params={"keyword": keyword, "limit": limit},
+        )
+    )
+    users = data.get("users", [])
+    return users if isinstance(users, list) else []
+
+
+def get_user_info(user_id: str) -> dict:
+    return _data(
+        _request("GET", "/user_detail/user_info", params={"userId": user_id})
+    )
+
+
+def get_ai_summary(user_id: str) -> dict:
+    return _data(
+        _request("GET", "/user_detail/ai_summary", params={"userId": user_id})
+    )
+
+
+def generate_ai_summary(user_id: str) -> dict:
+    return _data(
+        _request(
+            "POST",
+            "/user_detail/ai_summary",
+            params={"userId": user_id},
+            timeout=120,
+        )
+    )
+
+
+def wait_for_ai_summary(
+    user_id: str,
+    *,
+    timeout: float = 150,
+    poll_interval: float = 3,
+) -> dict:
+    """等待另一请求正在生成的总结，直到后端缓存可用。"""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        summary = get_ai_summary(user_id)
+        if summary.get("status") == "ready" and not summary.get("stale", False):
+            return summary
+        time.sleep(poll_interval)
+    raise TimeoutError("AI 总结生成超时，请稍后重新输入 /user 查询")

@@ -6,6 +6,8 @@ import asyncio
 from pathlib import Path
 import re
 
+import httpx
+
 from ncatbot.core import registrar
 from ncatbot.event.qq import GroupMessageEvent, PrivateMessageEvent
 from ncatbot.plugin import NcatBotPlugin
@@ -28,6 +30,12 @@ from .rate_limit import (
     check_daily_query_limit,
     check_image_parse_rate_limit,
     has_daily_upload,
+)
+from .user_profile import (
+    format_ai_summary,
+    format_user_basic,
+    format_user_search,
+    parse_user_command,
 )
 
 
@@ -53,6 +61,7 @@ class SnowcandyPlugin(NcatBotPlugin):
             self.logger.info("题库机器人已加载，允许群数：%d", len(self.group_whitelist))
         else:
             self.logger.warning("题库机器人群白名单为空，不会回复任何群消息")
+        self._user_profile_tasks: set[asyncio.Task[None]] = set()
 
     @registrar.qq.on_group_message()
     async def on_group_message(self, event: GroupMessageEvent) -> None:
@@ -156,6 +165,9 @@ class SnowcandyPlugin(NcatBotPlugin):
         content = event.message.text.strip()
         upload_succeeded = False
 
+        if await self._handle_user_profile_command(event, content):
+            return
+
         def mark_upload_succeeded() -> None:
             nonlocal upload_succeeded
             upload_succeeded = True
@@ -210,6 +222,126 @@ class SnowcandyPlugin(NcatBotPlugin):
                 scope_id,
                 event.message_id,
             )
+
+    async def _handle_user_profile_command(
+        self,
+        event: GroupMessageEvent | PrivateMessageEvent,
+        content: str,
+    ) -> bool:
+        parsed = parse_user_command(content)
+        if parsed is None:
+            return False
+
+        command, argument = parsed
+        if not argument:
+            usage = (
+                "用户搜索失败: 关键词不能为空，用法：/searchuser 关键词"
+                if command == "/searchuser"
+                else "用户查询失败: user_id 不能为空，用法：/user user_id"
+            )
+            await event.reply(text=usage, at_sender=False)
+            return True
+
+        try:
+            if command == "/searchuser":
+                from .diaoxinxin import search_users
+
+                users = await asyncio.to_thread(search_users, argument)
+                await event.reply(text=truncate_reply(format_user_search(users)), at_sender=False)
+                return True
+
+            from .diaoxinxin import get_ai_summary, get_user_info
+
+            info_result, summary_result = await asyncio.gather(
+                asyncio.to_thread(get_user_info, argument),
+                asyncio.to_thread(get_ai_summary, argument),
+                return_exceptions=True,
+            )
+            if isinstance(info_result, BaseException):
+                raise info_result
+            info = info_result
+            if isinstance(summary_result, BaseException):
+                reply = (
+                    f"{format_user_basic(argument, info)}\n\n"
+                    "AI 评论行为总结暂不可用：读取总结状态失败。"
+                )
+                await event.reply(text=truncate_reply(reply), at_sender=False)
+                self.logger.error(
+                    "读取 AI 用户总结状态失败：user_id=%s error=%s",
+                    argument,
+                    summary_result,
+                )
+                return True
+            summary = summary_result
+            needs_generation = (
+                summary.get("status") in {"none", "failed"}
+                or summary.get("stale") is True
+            )
+            if not needs_generation and summary.get("status") == "ready":
+                reply = f"{format_user_basic(argument, info)}\n\n{format_ai_summary(summary)}"
+                await event.reply(text=truncate_reply(reply), at_sender=False)
+                return True
+
+            if not needs_generation:
+                reply = (
+                    f"{format_user_basic(argument, info)}\n\n"
+                    f"AI 评论行为总结暂不可用：{summary.get('status') or '未知状态'}。"
+                )
+                await event.reply(text=truncate_reply(reply), at_sender=False)
+                return True
+
+            await event.reply(
+                text=format_user_basic(argument, info, generating=True),
+                at_sender=False,
+            )
+            task = asyncio.create_task(
+                self._generate_and_reply_user_summary(event, argument),
+                name=f"user-profile-{argument}",
+            )
+            self._user_profile_tasks.add(task)
+            task.add_done_callback(self._user_profile_tasks.discard)
+        except Exception as exc:
+            self.logger.exception("用户命令处理失败：command=%s argument=%s", command, argument)
+            await event.reply(text=f"用户查询失败: {self._api_error_message(exc)}", at_sender=False)
+        return True
+
+    async def _generate_and_reply_user_summary(
+        self,
+        event: GroupMessageEvent | PrivateMessageEvent,
+        user_id: str,
+    ) -> None:
+        try:
+            from .diaoxinxin import generate_ai_summary, wait_for_ai_summary
+
+            try:
+                summary = await asyncio.to_thread(generate_ai_summary, user_id)
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code != 409:
+                    raise
+                summary = await asyncio.to_thread(wait_for_ai_summary, user_id)
+            except httpx.TimeoutException:
+                # 同步生成请求超时后，后端仍可能继续生成；改查缓存直到结果完成。
+                summary = await asyncio.to_thread(wait_for_ai_summary, user_id)
+            if summary.get("status") != "ready":
+                reason = summary.get("lastError") or summary.get("status") or "未知错误"
+                raise RuntimeError(str(reason))
+            await event.reply(text=truncate_reply(format_ai_summary(summary)), at_sender=False)
+        except Exception as exc:
+            self.logger.exception("AI 用户总结生成失败：user_id=%s", user_id)
+            await event.reply(
+                text=f"AI 评论行为总结生成失败：{self._api_error_message(exc)}",
+                at_sender=False,
+            )
+
+    @staticmethod
+    def _api_error_message(exc: Exception) -> str:
+        if isinstance(exc, httpx.HTTPStatusError):
+            try:
+                body = exc.response.json()
+            except ValueError:
+                body = {}
+            return str(body.get("message") or f"接口返回 HTTP {exc.response.status_code}")
+        return str(exc) or "未知错误"
 
     async def _delete_upload_message_if_bot_admin(self, event: GroupMessageEvent) -> None:
         try:
