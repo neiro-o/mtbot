@@ -1,0 +1,19 @@
+# 复制为 config.yaml 后，填入本机 NapCat 配置。不要提交真实令牌。
+bot_uin: ''
+root: ''
+debug: false
+adapters:
+- type: napcat
+  platform: qq
+  enabled: true
+  config:
+    ws_uri: ws://127.0.0.1:3001
+    ws_token: ''
+    webui_uri: http://127.0.0.1:6099
+    webui_token: ''
+    enable_webui: true
+plugin:
+  plugins_dir: plugins
+  load_plugin: true
+  plugin_whitelist: []
+  plugin_blacklist: []
